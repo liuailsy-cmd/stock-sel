@@ -21,6 +21,7 @@ request = {
         "adjustment": "qfq"}]},
     "code": (root / "data" / "mcp-smoke" / "job" / "strategy.py").read_text(encoding="utf-8"),
     "refresh_data": os.getenv("MCP_REFRESH") == "1",
+    "initial_cash": float(os.getenv("MCP_CASH", "100000")),
 }
 if os.getenv("MCP_MULTI") == "1":
     request["manifest"]["requirements"].append({

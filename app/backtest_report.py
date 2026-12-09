@@ -113,8 +113,8 @@ def build_report(source, *, title, run_id, snapshots):
                     f"最大回撤为 {drawdown:.2%}，峰值日 {equity[peak]['date']}，谷值日 {equity[trough]['date']}。"]
     if pnl:
         observations.append(f"{len(pnl)} 笔已平仓交易中，{len(wins)} 笔盈利、{len(losses)} 笔亏损。")
-    suggestions = ["用不同时段或标的复测，检查结果是否依赖当前样本。",
-                   "调整费用与滑点假设，检查累计收益对交易成本的敏感性。"]
+    suggestions = [f"本次样本为 {equity[0]['date']} 至 {equity[-1]['date']}；用不同时段或标的复测，检查结果是否依赖当前样本。",
+                   f"本次累计收益 {total:.2%}，已平仓 {len(pnl)} 笔；调整费用与滑点假设，检查结果对交易成本的敏感性。"]
     if not pnl:
         suggestions.append("检查信号、订单与持仓记录，确认未产生已平仓交易的原因。")
     return {"schema_version": 1, "run_id": run_id, "title": title, "status": "available",

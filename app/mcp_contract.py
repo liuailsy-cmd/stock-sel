@@ -66,6 +66,7 @@ class McpResearchRequest(BaseModel):
 def execution_method(code: str) -> str:
     """Class strategies use the official MCP; run(datasets) uses isolated Python API."""
     tree = ast.parse(code)
-    if any(isinstance(node, ast.FunctionDef) and node.name == "run" for node in tree.body):
+    if any(isinstance(node, ast.FunctionDef) and node.name == "run" and node.args.args
+           and node.args.args[0].arg == "datasets" for node in tree.body):
         return "隔离 Python API"
     return "AKQuant MCP"

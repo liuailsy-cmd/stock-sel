@@ -29,6 +29,8 @@ def main():
         else:
             datasets[item["id"]] = json.loads(path.read_text(encoding="utf-8"))
         print("@@LOG@@载入 " + item["id"] + "：" + str(item["shape"]), flush=True)
+    if manifest.get("schema_version") == 2:
+        datasets["__config__"] = json.loads((JOB / "config.json").read_text(encoding="utf-8"))
     spec = importlib.util.spec_from_file_location("research_task", JOB / "research.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

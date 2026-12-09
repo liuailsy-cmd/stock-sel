@@ -61,6 +61,8 @@ def artifact_path(job_id, filename):
     job = get(job_id)
     if not job or job["status"] != "completed":
         return None
+    if not re.fullmatch(r"artifact_\d+\.(?:csv|json)", filename):
+        return None
     item = next((item for item in job.get("artifacts", []) if item["file"] == filename), None)
     if not item:
         return None
@@ -234,6 +236,41 @@ def _combined_dataset(work, requirements, snapshots):
             "rows": len(rows), "symbols": sorted({item.symbol for item in requirements})}
 
 
+def _verify_python_report(report_input, artifacts, output, initial_cash):
+    """Reconcile model/code supplied report fields with independently saved raw artifacts."""
+    stated_cash = report_input.get("execution", {}).get("initial_cash")
+    if stated_cash is None or abs(float(stated_cash) - initial_cash) > 0.001:
+        raise ValueError("报告初始资金与本次确认参数不一致")
+    by_name = {item["name"]: item for item in artifacts}
+    if "equity" not in by_name:
+        raise ValueError("缺少可复核的原始权益产物")
+    with (output / by_name["equity"]["file"]).open(encoding="utf-8-sig", newline="") as handle:
+        source_equity = list(csv.DictReader(handle))
+    reported_equity = report_input.get("equity", [])
+    if len(source_equity) != len(reported_equity):
+        raise ValueError("报告权益与原始产物行数不一致")
+    for raw, reported in zip(source_equity, reported_equity):
+        date = (raw.get("timestamp") or raw.get("date") or "")[:10]
+        if date != str(reported.get("date"))[:10] or abs(float(raw["equity"]) - float(reported["value"])) > 0.001:
+            raise ValueError("报告权益与原始产物数值不一致")
+    if "trades" in by_name and report_input.get("trades") is not None:
+        with (output / by_name["trades"]["file"]).open(encoding="utf-8-sig", newline="") as handle:
+            source_trades = list(csv.DictReader(handle))
+        reported_trades = report_input["trades"]
+        if len(source_trades) != len(reported_trades):
+            raise ValueError("报告交易与原始产物行数不一致")
+        for raw, reported in zip(source_trades, reported_trades):
+            if raw["symbol"] != reported.get("symbol") or abs(float(raw["net_pnl"]) - float(reported["net_pnl"])) > 0.001:
+                raise ValueError("报告交易与原始产物不一致")
+    if "metrics" in by_name:
+        with (output / by_name["metrics"]["file"]).open(encoding="utf-8-sig", newline="") as handle:
+            metrics = {row["name"]: row["value"] for row in csv.DictReader(handle)}
+        if "total_return_pct" in metrics:
+            observed = (float(reported_equity[-1]["value"]) / float(reported_equity[0]["value"]) - 1) * 100
+            if abs(float(metrics["total_return_pct"]) - observed) > 0.001:
+                raise ValueError("报告累计收益与原始指标产物不一致")
+
+
 def _execute_python(job, request, work, base):
     """Run advanced, confirmed run(datasets) research in the existing offline API sandbox."""
     _step(job, "执行隔离 Python API")
@@ -245,8 +282,12 @@ def _execute_python(job, request, work, base):
                          "file": snap["file"], "shape": [snap["quality"]["rows"]]}
                         for snap in job["snapshots"]]
     (work / "snapshots.json").write_text(json.dumps(worker_snapshots, ensure_ascii=False), encoding="utf-8")
+    (work / "config.json").write_text(json.dumps({"initial_cash": request.initial_cash,
+                                                  "broker_profile": "cn_stock_standard"}), encoding="utf-8")
     (work / "research.py").write_text(request.code, encoding="utf-8")
     code_sha = hashlib.sha256((work / "research.py").read_bytes()).hexdigest()
+    job["code_sha256"] = code_sha
+    _save(job)
     result = research_jobs._container(None, job["versions"]["research_image_id"], work, output, "none", 300)
     if hashlib.sha256((work / "research.py").read_bytes()).hexdigest() != code_sha:
         raise RuntimeError("研究代码版本发生改变")
@@ -255,6 +296,8 @@ def _execute_python(job, request, work, base):
             raise RuntimeError("固定数据快照发生改变")
     artifacts = []
     for item in result["artifacts"]:
+        if not re.fullmatch(r"artifact_\d+\.(?:csv|json)", item.get("file", "")):
+            raise RuntimeError("研究容器返回了非法产物文件名")
         path = output / item["file"]
         if path.is_symlink() or not path.is_file():
             raise RuntimeError("研究产物缺失：" + item["file"])
@@ -270,12 +313,15 @@ def _execute_python(job, request, work, base):
                           "trades": {"rows": report_input.get("trades", [])}}
         _step(job, "生成报告")
         try:
+            _verify_python_report(report_input, artifacts, output, request.initial_cash)
             job["report"] = build_report(report_input, title=job["title"], run_id=job["id"],
                                          snapshots=job["snapshots"])
         except Exception as exc:
             job["report_error"] = f"{type(exc).__name__}: {exc}"[:1000]
     elif result.get("report_input_error"):
         job["report_error"] = result["report_input_error"]
+    elif "run_backtest" in request.code:
+        job["report_error"] = "回测代码未返回 __backtest_report__；原始产物仍可查看"
     job.update(status="completed", stage="已完成")
     _save(job)
 
@@ -476,7 +522,10 @@ async def _execute(job):
         equity = [{"date": str(row.get("date") or row.get("timestamp") or row.get("datetime") or row.get("time"))[:10],
                    "value": row.get("equity") or row.get("total_equity") or row.get("value")}
                   for row in job["details"].get("equity", {}).get("rows", [])]
-        report_input = {"schema_version": 1, "equity": equity,
+        report_input = {"schema_version": 1, "strategy": request.flow.summary,
+                        "execution": {"initial_cash": request.initial_cash,
+                                      "broker_profile": "cn_stock_standard", "method": "AKQuant MCP"},
+                        "equity": equity,
                         "trades": job["details"].get("trades", {}).get("rows"),
                         "currency": "CNY", "adjustment": req.adjustment}
         job["report"] = build_report(report_input, title=job["title"], run_id=job["id"], snapshots=job["snapshots"])

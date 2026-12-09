@@ -20,6 +20,16 @@ class McpPublicFlowTests(unittest.TestCase):
         from app.mcp_contract import execution_method
         self.assertEqual(execution_method("def run(datasets): return {}"), "隔离 Python API")
         self.assertEqual(execution_method("from akquant import Strategy\nclass S(Strategy): pass"), "AKQuant MCP")
+        self.assertEqual(execution_method("from akquant import Strategy\nclass S(Strategy): pass\ndef run(): pass"), "AKQuant MCP")
+
+    def test_python_report_rejects_cash_mismatch(self):
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            (work / "artifact_0.csv").write_text("timestamp,equity\n2025-01-02,200000\n2025-01-03,201000\n", encoding="utf-8")
+            report_input = {"execution": {"initial_cash": 100000}, "equity": [
+                {"date": "2025-01-02", "value": 200000}, {"date": "2025-01-03", "value": 201000}]}
+            with self.assertRaisesRegex(ValueError, "初始资金"):
+                mcp_jobs._verify_python_report(report_input, [{"name": "equity", "file": "artifact_0.csv"}], work, 200000)
 
     def test_failed_strategy_check_returns_diagnostics_and_editable_code(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(mcp_plans, "BASE", Path(temp)):
@@ -66,7 +76,7 @@ class McpPublicFlowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, patch.object(mcp_jobs, "BASE", Path(temp)):
             output = Path(temp) / ("a" * 32) / "output"
             output.mkdir(parents=True)
-            artifact = output / "result.json"
+            artifact = output / "artifact_0.json"
             artifact.write_text('{"rows":117}', encoding="utf-8")
             job = {"id": "a" * 32, "title": "保存的回测", "created_at": "2026-12-09T00:00:00+00:00",
                    "status": "completed", "stage": "已完成", "manifest": {"schema_version": 2},
@@ -83,7 +93,7 @@ class McpPublicFlowTests(unittest.TestCase):
                 self.assertEqual(listed[0]["id"], job["id"])
                 self.assertEqual(reopened["snapshots"][0]["sha256"], "fixed")
                 self.assertEqual(reopened["report"]["observations"], ["依据权益曲线"])
-                self.assertEqual(client.get("/api/mcp/jobs/" + job["id"] + "/artifacts/result.json").json(), {"rows": 117})
+                self.assertEqual(client.get("/api/mcp/jobs/" + job["id"] + "/artifacts/artifact_0.json").json(), {"rows": 117})
 
     def test_semantic_manifest_rejects_provider_selection(self):
         from app.mcp_contract import DataRequirement

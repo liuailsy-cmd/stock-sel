@@ -19,6 +19,7 @@ class TwoStockTrend(aq.Strategy):
 
 
 def run(datasets):
+    config = datasets["__config__"]
     frames = []
     for source_id, symbol in (("pufa", "sh600000"), ("pingan", "sz000001")):
         frame = datasets[source_id].copy()
@@ -32,12 +33,13 @@ def run(datasets):
         frames.append(frame)
     data = pd.concat(frames, ignore_index=True).sort_values(["date", "symbol"])
     result = aq.run_backtest(strategy=TwoStockTrend, data=data,
-                             initial_cash=100_000, broker_profile="cn_stock_standard",
+                             initial_cash=config["initial_cash"], broker_profile=config["broker_profile"],
                              fill_policy=NextOpen())
     report_equity = [{"date": str(day)[:10], "value": float(value)}
                      for day, value in result.equity_curve_daily.items()]
     report_trades = [{"symbol": str(row["symbol"]), "entry_time": str(row["entry_time"]),
                       "exit_time": str(row["exit_time"]), "quantity": float(row["quantity"]),
+                      "entry_price": float(row["entry_price"]), "exit_price": float(row["exit_price"]),
                       "side": str(row["side"]), "net_pnl": float(row["net_pnl"])}
                      for _, row in result.trades_df.iterrows() if pd.notna(row["net_pnl"])]
     return {"metrics": result.metrics_df, "equity": result.equity_curve_daily,
@@ -46,7 +48,7 @@ def run(datasets):
                          for source in ("pufa", "pingan")],
             "__backtest_report__": {"schema_version": 1, "strategy": "两标的趋势策略",
                                     "currency": "CNY", "adjustment": "qfq",
-                                    "execution": {"initial_cash": 100_000,
-                                                  "broker_profile": "cn_stock_standard",
+                                    "execution": {"initial_cash": config["initial_cash"],
+                                                  "broker_profile": config["broker_profile"],
                                                   "fill_policy": "NextOpen"},
                                     "equity": report_equity, "trades": report_trades}}
