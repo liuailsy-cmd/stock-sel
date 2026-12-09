@@ -1,0 +1,5 @@
+FROM python:3.15-slim
+RUN pip install --no-cache-dir akshare==1.20.74 pandas==3.1.2 pyarrow==26.0.1
+COPY app/collector_worker.py /opt/collector_worker.py
+USER 65534:65534
+CMD ["python", "/opt/collector_worker.py"]

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>策略实验室 · 用对话理解量化策略</title>
+  <link rel="stylesheet" href="/assets/style.css?v=research-3">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="rail">
+      <div class="brand"><span class="brand-mark">∿</span><div><strong>策略实验室</strong><small>AKShare × AKQuant</small></div></div>
+      <button class="rail-new" id="newStrategy">＋ 新建策略</button>
+      <div class="rail-label">工作区</div>
+      <button class="rail-item active">◈ &nbsp; 自由策略实验</button>
+      <div class="rail-label">最近任务</div>
+      <div id="runList" class="run-list"><span class="muted">暂无回测记录</span></div>
+      <div class="rail-footer"><div class="avatar">访</div><div><strong>本地体验</strong><small>单用户原型</small></div></div>
+    </aside>
+    <main class="main">
+      <header class="topbar"><div><span class="eyebrow">策略工作区</span><h1>从想法，到可验证的量化研究</h1></div><div class="top-actions"><span class="status-dot"></span> 研究模式 <button id="rulesTab" class="ghost">规则</button><button id="codeTab" class="ghost">代码</button></div></header>
+      <div class="workspace">
+        <section class="conversation">
+          <div class="chat-scroll" id="chatScroll">
+            <div class="date-line">开始你的第一个策略</div>
+            <article class="message assistant"><div class="message-icon">✦</div><div class="bubble"><div class="sender">策略助手</div><p>可以直接提问，也可以描述交易想法。我会在需要时绘制规则流程；确认流程后，再编写可编辑的策略代码。</p><div class="chips"><button data-prompt="价格突破过去 20 日最高价时买入，跌破 10 日均线时卖出">突破策略示例</button><button data-prompt="用 RSI 超卖反弹入场，止损 5%，盈利 10% 止盈">RSI 策略示例</button></div></div></article>
+            <article class="message assistant"><div class="message-icon">▦</div><div class="bubble compact"><div class="sender">当前实验</div><p>描述标的、数据范围、规则或研究目标。助手会同时绘制规则流程和列出 AKShare 数据清单，确认后编写可编辑的 AKQuant 任务代码。</p></div></article>
+            <div id="messages"></div>
+          </div>
+          <div class="composer-wrap"><div class="composer"><textarea id="prompt" rows="2" placeholder="描述入场、退出、仓位与风险规则…"></textarea><button id="send" aria-label="发送">➤</button></div><div class="composer-note">在这里描述或修订策略；规则流程确认后，Agent 才会编写代码。</div></div>
+        </section>
+        <aside class="panel" id="panel"><div class="panel-header"><div><span class="eyebrow">策略定义</span><h2 id="panelTitle">可视化规则</h2></div><button class="icon-button" id="closePanel" aria-label="关闭">×</button></div>
+          <div id="rulesPane" class="panel-content"><div class="panel-intro">在聊天框描述策略或研究目标。确认规则流程和数据清单后，Agent 才会编写代码。</div><div id="flowEmpty" class="flow-empty">在聊天框输入你的研究想法<br><small>可指定多标的、数据频率、时间范围和分析目标</small></div><div id="flowView" class="hidden"><div class="flow-title" id="flowTitle"></div><p id="flowSummary" class="flow-summary"></p><div id="flowCanvas" class="flow-canvas"></div><div class="field-label">AKShare 数据清单</div><p class="small-note">可修改函数与参数；代码 Agent 将使用这里的当前版本。</p><textarea id="manifestEditor" spellcheck="false" aria-label="数据清单 JSON"></textarea><div class="flow-actions"><button id="confirmFlow" class="primary wide">确认规则与数据并编写代码 →</button><p class="small-note">想修改流程？直接在聊天框继续描述。</p></div></div></div>
+          <div id="codePane" class="panel-content hidden"><div class="code-toolbar"><span id="codeStatus">等待规则确认</span><button id="stopGenerate" class="text-button hidden">停止生成</button></div><textarea id="codeEditor" spellcheck="false" aria-label="研究任务代码"></textarea><div class="code-actions"><button id="backRules" class="secondary">查看规则</button><button id="repairCode" class="secondary">让 Agent 修复</button><button id="runBacktest" class="primary">运行研究任务 →</button></div><p class="small-note" id="codeNote">编辑后的代码会使用数据清单采集快照，再在无网络容器中执行；结果绑定当前代码版本。</p></div>
+        </aside>
+      </div>
+      <section id="results" class="results hidden"><div class="results-head"><div><span class="eyebrow">历史回放 · 浦发银行</span><h2>策略表现 <span id="resultDates"></span></h2></div><span class="pill">AKQuant 回测</span></div><div class="warning" id="warning"></div><div class="metrics"><div><small>总收益</small><strong id="totalReturn">—</strong></div><div><small>最大回撤</small><strong id="drawdown">—</strong></div><div><small>夏普比率</small><strong id="sharpe">—</strong></div><div><small>完成交易</small><strong id="tradeCount">—</strong></div></div><div class="chart-card"><div class="chart-head"><div><h3>逐日资金曲线</h3><small id="playDate">—</small></div><div class="play-controls"><button id="stepBack" title="上一步">‹</button><button id="playPause" title="播放或暂停">▶</button><button id="stepForward" title="下一步">›</button><select id="speed" aria-label="播放速度"><option value="250">1×</option><option value="100">2×</option><option value="40">5×</option></select></div></div><svg id="equityChart" viewBox="0 0 900 220" preserveAspectRatio="none" aria-label="资金曲线"></svg><input id="timeline" type="range" min="0" max="1" value="1"><div class="chart-foot"><span id="startLabel"></span><span id="currentEquity"></span><span id="endLabel"></span></div></div><div class="chart-card"><div class="chart-head"><div><h3>价格与成交</h3><small>收盘价 · ▲买入 ▼卖出</small></div></div><svg id="priceChart" viewBox="0 0 900 220" preserveAspectRatio="none" aria-label="价格与买卖点"></svg></div><div class="trade-card"><h3>交易解释</h3><p id="tradeExplain">选择回放日期，查看已发生的交易。</p><div id="tradeList"></div></div></section>
+      <section id="researchResults" class="results hidden"><div class="results-head"><div><span class="eyebrow">研究任务</span><h2 id="researchTitle">任务结果</h2></div><span id="researchStatus" class="pill">等待</span></div><p id="researchMeta" class="small-note"></p><div id="researchArtifacts" class="artifact-grid"></div></section>
+      <section id="backtestReport" class="results report hidden" aria-label="回测报告">
+        <div class="results-head"><div><span class="eyebrow">回测报告</span><h2 id="reportTitle"></h2><p id="reportMeta" class="small-note"></p></div><button id="reportArtifacts" class="secondary">查看原始产物</button></div>
+        <div class="warning" id="reportLimitations"></div>
+        <div class="chart-card"><h3>结论摘要</h3><p id="reportStrategy"></p><ul id="reportObservations"></ul></div>
+        <div id="reportMetrics"></div>
+        <div class="chart-card"><div class="chart-head"><h3>累计收益 · %</h3><div><label><input id="reportShowBenchmark" type="checkbox" checked> 基准</label> <label>起点 <input id="reportRange" type="range" min="0" max="0" value="0"></label></div></div><svg id="reportReturnChart" class="report-chart" viewBox="0 0 900 220" aria-label="策略与基准累计收益"></svg><small id="reportReturnCaption"></small></div>
+        <div class="chart-card"><h3>逐日盈亏 · 元</h3><svg id="reportPnlChart" class="report-chart" viewBox="0 0 900 150" aria-label="逐日盈亏"></svg></div>
+        <div class="chart-card"><h3>成交变化 · 金额</h3><svg id="reportTradesChart" class="report-chart" viewBox="0 0 900 150" aria-label="成交变化"></svg><div id="reportTrades"></div></div>
+        <div class="chart-card"><h3>运行依据</h3><pre id="reportBasis"></pre></div>
+        <div class="chart-card"><h3>下一步验证建议</h3><ul id="reportSuggestions"></ul></div>
+      </section>
+      <section id="runLogCard" class="run-log-card hidden"><h3>运行日志</h3><pre id="runLog" aria-live="polite"></pre></section>
+    </main>
+  </div>
+  <script src="/assets/flow-app.js?v=research-4"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+*.pyc
+data/platform.sqlite3
+data/research-jobs/
+backtest_report.html
