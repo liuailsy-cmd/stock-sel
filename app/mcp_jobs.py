@@ -4,7 +4,10 @@ import asyncio
 import csv
 import hashlib
 import json
+import math
+import re
 import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -28,6 +31,17 @@ COOLDOWN = {}
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _image_id(image):
+    docker = shutil.which("docker")
+    if not docker:
+        raise RuntimeError("Docker CLI 不可用")
+    result = subprocess.run([docker, "image", "inspect", "--format", "{{.Id}}", image],
+                            capture_output=True, text=True, timeout=15)
+    if result.returncode or not result.stdout.strip():
+        raise RuntimeError(f"缺少 Docker 镜像 {image}；请按 README 构建")
+    return result.stdout.strip()
 
 
 def _file(job_id):
@@ -59,12 +73,14 @@ def recent(limit=20):
     return [{k: job[k] for k in ("id", "title", "status", "stage", "created_at")} for job in jobs[:limit]]
 
 
-def create(request: McpResearchRequest):
+def create(request: McpResearchRequest, plan=None):
     job_id = uuid.uuid4().hex
     job = {"id": job_id, "title": request.title or request.flow.title,
            "created_at": _now(), "status": "queued", "stage": "等待执行",
            "manifest": request.manifest.model_dump(mode="json"), "flow": request.flow.model_dump(mode="json"),
-           "code": request.code, "initial_cash": request.initial_cash, "refresh_data": request.refresh_data,
+           "code": request.code, "plan_id": request.plan_id,
+           "assumptions": (plan or {}).get("assumptions", []), "steps": (plan or {}).get("steps", []),
+           "initial_cash": request.initial_cash, "refresh_data": request.refresh_data,
            "snapshots": [], "attempts": [], "logs": [], "report": None,
            "execution_method": "AKQuant MCP"}
     _save(job)
@@ -112,11 +128,23 @@ def _validate_csv(path, requirement):
             day = (row.get("date") or "")[:10]
             if day:
                 dates.append(day)
+            if row.get("symbol") and row["symbol"] not in (requirement.symbol, requirement.symbol[2:]):
+                raise ValueError(f"数据标的与请求不符：{row['symbol']}")
             for field in ("open", "high", "low", "close", "volume"):
-                if field in requirement.required_fields and (not row.get(field) or float(row[field]) < 0):
-                    raise ValueError(f"{day} 的 {field} 无效")
+                if field in requirement.required_fields:
+                    try:
+                        value = float(row[field])
+                    except (TypeError, ValueError, KeyError) as exc:
+                        raise ValueError(f"{day} 的 {field} 无效") from exc
+                    if not math.isfinite(value) or value < 0 or (field != "volume" and value == 0):
+                        raise ValueError(f"{day} 的 {field} 无效")
+            if float(row["high"]) < max(float(row["open"]), float(row["close"])) or float(row["low"]) > min(float(row["open"]), float(row["close"])):
+                raise ValueError(f"{day} 的 OHLC 价格关系无效")
         if not dates or dates != sorted(set(dates)):
             raise ValueError("日期缺失、重复或未排序")
+        if len(dates) < 2 or any((datetime.fromisoformat(b).date() - datetime.fromisoformat(a).date()).days > 20
+                                 for a, b in zip(dates, dates[1:])):
+            raise ValueError("日线存在过长缺口或样本不足")
         if datetime.fromisoformat(dates[0]).date() > requirement.start + timedelta(days=10) or datetime.fromisoformat(dates[-1]).date() < requirement.end - timedelta(days=10):
             raise ValueError(f"数据覆盖不足：{dates[0]} 至 {dates[-1]}")
         return {"rows": len(dates), "first": dates[0], "last": dates[-1], "fields": columns}
@@ -167,6 +195,27 @@ def _store_cache(requirement, snapshot, source):
         tmp.replace(folder / "snapshot.json")
 
 
+def _combined_dataset(work, requirements, snapshots):
+    """Build a deterministic multi-symbol OHLCV file from verified snapshots."""
+    names = ("date", "open", "high", "low", "close", "volume", "symbol")
+    rows = []
+    for requirement, snapshot in zip(requirements, snapshots):
+        source = work / snapshot["file"]
+        if hashlib.sha256(source.read_bytes()).hexdigest() != snapshot["sha256"]:
+            raise ValueError(f"快照校验失败：{requirement.id}")
+        with source.open(encoding="utf-8-sig", newline="") as handle:
+            for original in csv.DictReader(handle):
+                rows.append({**{key: original[key] for key in names[:-1]}, "symbol": requirement.symbol})
+    rows.sort(key=lambda row: (row["date"], row["symbol"]))
+    target = work / "combined.csv"
+    with target.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=names)
+        writer.writeheader()
+        writer.writerows(rows)
+    return {"file": target.name, "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+            "rows": len(rows), "symbols": sorted({item.symbol for item in requirements})}
+
+
 async def _collect(job, requirement, shared, work):
     cached = _from_cache(job, requirement, work)
     if cached:
@@ -177,22 +226,37 @@ async def _collect(job, requirement, shared, work):
         raise ValueError("不支持的复权口径")
     if not (requirement.symbol.startswith("sh") or requirement.symbol.startswith("sz")):
         raise ValueError("标的须为 sh/sz 前缀代码")
-    # Tencent is preferred because Eastmoney push2 throttled in this deployment.
-    candidates = ["stock_zh_a_hist_tx", "stock_zh_a_hist_sina"]
-    params = {"symbol": requirement.symbol, "start_date": requirement.start.strftime("%Y%m%d"),
-              "end_date": requirement.end.strftime("%Y%m%d"), "adjust": requirement.adjustment}
-    async with mcp_server(TOOLS_IMAGE, network="bridge", mounts=[(shared, "/shared", False)]) as session:
+    async with mcp_server(job["versions"]["aktools_image_id"], network="bridge", mounts=[(shared, "/shared", False)]) as session:
         search = await call_tool(session, "search_interfaces", {"keyword": "A股 日线"})
-        for name in candidates:
+        discovered = [item for item in search.get("items", [])
+                      if re.fullmatch(r"stock_zh_a_hist_[a-z]+", item.get("name", ""))
+                      and "东方财富" not in item.get("source", "")]
+        discovered.sort(key=lambda item: 0 if "腾讯" in item.get("source", "") else 1)
+        if not discovered:
+            raise RuntimeError("AKTools 未发现非东方财富 push2 的沪深 A 股日线接口")
+        for item in discovered:
+            name = item["name"]
             attempt = {"requirement_id": requirement.id, "interface": name, "started_at": _now()}
             try:
                 if time.monotonic() < COOLDOWN.get(name, 0):
                     raise RuntimeError("来源正在限流冷却，暂不重复请求")
                 description = await call_tool(session, "describe_interface", {"name": name})
-                if name == "stock_zh_a_hist_sina":
-                    # Its historic endpoint does not guarantee the requested adjustment.
-                    if requirement.adjustment:
-                        raise ValueError("新浪接口无法证明与请求的复权口径等价")
+                parameters = {p["name"]: p for p in description.get("params", [])}
+                if not {"symbol", "start_date", "end_date", "adjust"}.issubset(parameters):
+                    raise ValueError("接口缺少语义数据需求所需参数")
+                if requirement.adjustment and requirement.adjustment not in parameters["adjust"].get("description", ""):
+                    raise ValueError("接口无法证明请求的复权口径")
+                if description.get("rate_limit") == "eastmoney_push2":
+                    raise ValueError("东方财富 push2 限流接口已跳过")
+                outputs = {col["name"]: col for col in description.get("outputs", [])}
+                if not set(requirement.required_fields).issubset(outputs):
+                    raise ValueError("接口返回字段不能满足需求")
+                if "股" not in outputs.get("volume", {}).get("desc", ""):
+                    raise ValueError("接口成交量单位不是股")
+                params = {"symbol": requirement.symbol, "start_date": requirement.start.strftime("%Y%m%d"),
+                          "end_date": requirement.end.strftime("%Y%m%d"), "adjust": requirement.adjustment}
+                if "period" in parameters:
+                    params["period"] = "daily"
                 try:
                     saved = await call_tool(session, "save_data", {"name": name, "params": params})
                 except Exception as exc:
@@ -214,6 +278,8 @@ async def _collect(job, requirement, shared, work):
                 quality = _validate_csv(source, requirement)
                 if int(saved.get("total_rows", -1)) != quality["rows"]:
                     raise ValueError("MCP 行数与完整文件不一致")
+                if saved.get("name") != name:
+                    raise ValueError("MCP 返回接口与发现接口不一致")
                 volume = next((col for col in saved.get("columns", []) if col.get("name") == "volume"), None)
                 if volume is None or "股" not in volume.get("desc", ""):
                     raise ValueError("成交量单位无法确认为股")
@@ -224,7 +290,9 @@ async def _collect(job, requirement, shared, work):
                             "sha256": digest, "collected_at": _now(), "source": saved.get("source"),
                             "interface": name, "parameters": params, "quality": quality,
                             "columns": saved.get("columns"), "discovery_total": search.get("total"),
-                            "description": str(description.get("title", ""))[:200]}
+                            "description": str(description.get("title", ""))[:200],
+                            "validation": {"symbol": "参数与文件字段", "frequency": "日线目录与日期缺口",
+                                           "adjustment": "官方参数说明与请求值", "volume_unit": "股"}}
                 attempt.update(status="success", rows=quality["rows"])
                 job["attempts"].append(attempt)
                 job["snapshots"].append(snapshot)
@@ -251,8 +319,18 @@ async def _execute(job):
     request = McpResearchRequest.model_validate(job)
     base = BASE / job["id"]
     shared, work = base / "shared", base / "work"
+    state = base / "quant-state"
     shared.mkdir(parents=True, exist_ok=True)
     work.mkdir(parents=True, exist_ok=True)
+    state.mkdir(parents=True, exist_ok=True)
+    (work / ".akquant-mcp").mkdir(exist_ok=True)
+    if not job.get("versions"):
+        _step(job, "检查 MCP 镜像")
+        job["versions"] = {"aktools_image_id": _image_id(TOOLS_IMAGE),
+                           "akquant_image_id": _image_id(QUANT_IMAGE),
+                           "aktools": "0.1.13", "akshare": "1.20.76",
+                           "akquant": "0.4.18", "mcp_sdk": "2.3.0"}
+        _save(job)
     _step(job, "采集数据")
     for item in request.manifest.requirements:
         previous = next((s for s in job["snapshots"] if s["requirement_id"] == item.id), None)
@@ -263,21 +341,31 @@ async def _execute(job):
             job["snapshots"].remove(previous)
             _save(job)
         await _collect(job, item, shared, work)
+    if len(request.manifest.requirements) > 1:
+        job["combined_dataset"] = _combined_dataset(work, request.manifest.requirements, job["snapshots"])
+        _save(job)
     (work / "strategy.py").write_text(request.code, encoding="utf-8")
+    code_sha = hashlib.sha256((work / "strategy.py").read_bytes()).hexdigest()
+    job["code_sha256"] = code_sha
     _step(job, "检查策略")
-    async with mcp_server(QUANT_IMAGE, network="none", mounts=[(work, "/job", False)]) as session:
+    async with mcp_server(job["versions"]["akquant_image_id"], network="none",
+                          mounts=[(work, "/job", True), (state, "/job/.akquant-mcp", False)]) as session:
         checked = await call_tool(session, "check_strategy", {"path": "strategy.py"})
         job["check"] = checked
         _save(job)
         if not checked.get("ok"):
             raise ValueError("策略检查失败：" + json.dumps(checked.get("diagnostics"), ensure_ascii=False)[:1000])
-        if len(job["snapshots"]) != 1:
-            raise ValueError("当前 AKQuant MCP 回测仅支持单项数据；数据快照已保存")
-        snap = job["snapshots"][0]
         req = request.manifest.requirements[0]
         _step(job, "准备回测数据")
-        dataset = await call_tool(session, "prepare_data", {"spec": {"source": "file", "path": snap["file"], "symbol": req.symbol}})
-        if dataset.get("rows") != snap["quality"]["rows"]:
+        if job.get("combined_dataset"):
+            expected = job["combined_dataset"]
+            spec = {"source": "file", "path": expected["file"]}
+        else:
+            snap = job["snapshots"][0]
+            expected = {"rows": snap["quality"]["rows"], "symbols": [req.symbol]}
+            spec = {"source": "file", "path": snap["file"], "symbol": req.symbol}
+        dataset = await call_tool(session, "prepare_data", {"spec": spec})
+        if dataset.get("rows") != expected["rows"] or sorted(dataset.get("symbols", [])) != expected["symbols"]:
             raise ValueError("AKQuant 读取行数与固定快照不一致")
         job["dataset"] = dataset
         _step(job, "运行回测")
@@ -293,6 +381,15 @@ async def _execute(job):
             details[section] = await all_details(session, backtest["run_id"], section)
         job["details"] = details
         _save(job)
+    if hashlib.sha256((work / "strategy.py").read_bytes()).hexdigest() != code_sha:
+        raise RuntimeError("研究容器修改了已确认策略代码")
+    for snap in job["snapshots"]:
+        if hashlib.sha256((work / snap["file"]).read_bytes()).hexdigest() != snap["sha256"]:
+            raise RuntimeError("研究容器修改了固定数据快照")
+    if job.get("combined_dataset"):
+        combined = job["combined_dataset"]
+        if hashlib.sha256((work / combined["file"]).read_bytes()).hexdigest() != combined["sha256"]:
+            raise RuntimeError("研究容器修改了组合数据快照")
     _step(job, "生成报告")
     try:
         equity = [{"date": str(row.get("date") or row.get("timestamp") or row.get("datetime") or row.get("time"))[:10],

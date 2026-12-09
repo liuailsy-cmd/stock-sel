@@ -19,7 +19,7 @@ from app.research_contract import DataManifest, ResearchRequest
 from app import research_jobs, mcp_jobs
 from app.mcp_contract import McpResearchRequest
 from app.mcp_contract import SemanticManifest
-from app import mcp_agents
+from app import mcp_agents, mcp_plans
 from app.sandbox import DockerUnavailable, ensure_runner_ready, run_isolated
 
 DB_PATH = ROOT / "data" / "platform.sqlite3"
@@ -72,9 +72,17 @@ class McpPlanRequest(BaseModel):
 
 
 class McpCodeRequest(BaseModel):
+    plan_id: str
     flow: Flow
     manifest: SemanticManifest
     current_code: str = Field(default="", max_length=60000)
+
+
+class McpDraftRequest(BaseModel):
+    flow: Flow
+    manifest: SemanticManifest
+    assumptions: list[str] = Field(default_factory=list, max_length=20)
+    steps: list[str] = Field(default_factory=list, max_length=20)
 
 
 @app.get("/")
@@ -242,7 +250,32 @@ def get_mcp_pilot():
 
 @app.post("/api/mcp/jobs", status_code=202)
 def create_mcp_job(request: McpResearchRequest):
-    return mcp_jobs.create(request)
+    try:
+        plan = mcp_plans.require_confirmed(request.plan_id, request.flow, request.manifest)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return mcp_jobs.create(request, plan)
+
+
+@app.post("/api/mcp/plans", status_code=201)
+def create_mcp_draft(request: McpDraftRequest):
+    return mcp_plans.create(request.flow, request.manifest, request.assumptions, request.steps)
+
+
+@app.get("/api/mcp/plans/{plan_id}")
+def get_mcp_plan(plan_id: str):
+    plan = mcp_plans.get(plan_id)
+    if plan is None:
+        raise HTTPException(404, "未找到规划版本")
+    return plan
+
+
+@app.post("/api/mcp/plans/{plan_id}/confirm")
+def confirm_mcp_plan(plan_id: str):
+    plan = mcp_plans.confirm(plan_id)
+    if plan is None:
+        raise HTTPException(404, "未找到规划版本")
+    return plan
 
 
 @app.post("/api/mcp/plan")
@@ -256,7 +289,10 @@ def create_mcp_plan(request: McpPlanRequest):
 @app.post("/api/mcp/code")
 def create_mcp_code(request: McpCodeRequest):
     try:
+        mcp_plans.require_confirmed(request.plan_id, request.flow, request.manifest)
         return mcp_agents.write_code(request.flow, request.manifest, request.current_code)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
     except Exception as exc:
         raise HTTPException(502, f"代码生成或检查失败：{type(exc).__name__}: {exc}") from exc
 

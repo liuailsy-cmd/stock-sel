@@ -27,7 +27,7 @@ docker build -f Dockerfile.akquant-mcp -t stock-sel-akquant-mcp:0.1 .
 
 打开 [http://127.0.0.1:8000/mcp](http://127.0.0.1:8000/mcp)。任务规划 Agent 生成规则和不含提供方的语义数据清单；用户确认后，策略 Agent 查询 AKQuant MCP 当前 API 和指南生成可编辑代码。采集经 AKTools MCP 的完整文件路径完成，AKQuant MCP 在无网络容器运行静态检查与回测。任务保存快照校验值、来源尝试、权益和交易明细、报告；历史任务可重新打开。相同数据需求的合格快照缓存 24 小时，勾选“重新获取数据”可跳过缓存。失败任务可续跑并复用校验通过的已有快照。
 
-没有模型密钥时，仍可通过 `python -m scripts.mcp_demo_submit` 验证完整公开 API 路径；`python -m scripts.mcp_pilot` 直接检查两个 MCP 的进程协议和隔离。当前 MCP 回测只支持单只沪深 A 股 OHLCV 日线的类式策略；高级研究继续使用原工作区的隔离 Python API 路径。若合格来源不可用，任务直接返回采集错误及尝试记录。
+没有模型密钥时，仍可通过 `python -m scripts.mcp_demo_submit` 验证完整公开 API 路径；设置 `MCP_MULTI=1` 可验收两只股票，设置 `MCP_REFRESH=1` 可验收主动刷新；`python -m scripts.mcp_pilot` 直接检查两个 MCP 的进程协议和隔离。当前 MCP 回测支持沪深 A 股 OHLCV 日线的类式策略和多标的快照组合；其他频率与高级研究继续使用原工作区的隔离 Python API 路径。若合格来源不可用，任务直接返回采集错误及尝试记录。
 
 SiliconFlow 密钥可用 `.\.venv\Scripts\python.exe -m app.configure_siliconflow` 写入当前 Windows 用户凭据管理器，也可设置 `SILICONFLOW_API_KEY`。默认模型为 `deepseek-ai/DeepSeek-V4-Flash`，可通过 `SILICONFLOW_MODEL` 更改。
 

@@ -19,7 +19,7 @@ def plan(intent: str):
               "flow 必须有 title、summary、至少两个 nodes 和一条 edges；"
               "manifest 是 {schema_version:2,requirements:[{id,market,symbol,data_type,frequency,start,end,adjustment,required_fields}],notes}。"
               "数据需求仅写语义，不写提供方或接口名称。日期使用 YYYY-MM-DD。"
-              "当前可执行路径是 A股 sh/sz 标的、OHLCV、1d、单标的；其它需求可规划但须在 assumptions 说明当前执行限制。"
+              "当前 MCP 路径支持沪深 A股 sh/sz 标的、OHLCV、1d，可包含多个标的；其它需求须在 assumptions 说明执行限制。"
               "用户没给出的标的、日期、复权和费用，作为待确认假设写入 assumptions，不声称已经确认。"
               "steps 为规划、采集、策略检查、回测、报告的简短说明。")
     reply = _json_content(_completion([{"role": "system", "content": system},
@@ -47,11 +47,17 @@ async def _write_code(flow: Flow, manifest: SemanticManifest, current_code: str)
                       "\n卖出接口：" + json.dumps(sell_api, ensure_ascii=False)[:5000])
             prompt = ("规则：" + flow.model_dump_json() + "\n数据需求：" + manifest.model_dump_json() +
                       "\n当前代码：" + current_code)
-            code = clean_code(_completion([{"role": "system", "content": system},
-                                           {"role": "user", "content": prompt}], 4000)["content"])
-            (work / "strategy.py").write_text(code, encoding="utf-8")
-            checked = await call_tool(session, "check_strategy", {"path": "strategy.py"})
-            return {"code": code, "check": checked, "api_reference": api}
+            code = current_code
+            for attempt in range(1, 4):
+                code = clean_code(_completion([{"role": "system", "content": system},
+                                               {"role": "user", "content": prompt}], 4000)["content"])
+                (work / "strategy.py").write_text(code, encoding="utf-8")
+                checked = await call_tool(session, "check_strategy", {"path": "strategy.py"})
+                if checked.get("ok"):
+                    break
+                prompt = ("请修复以下官方 MCP 静态检查错误，保留确认规则并输出完整代码。"
+                          "\n原代码：" + code + "\n检查结果：" + json.dumps(checked, ensure_ascii=False)[:5000])
+            return {"code": code, "check": checked, "api_reference": api, "attempts": attempt}
 
 
 def write_code(flow: Flow, manifest: SemanticManifest, current_code: str = ""):

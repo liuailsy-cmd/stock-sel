@@ -1,6 +1,7 @@
 """Submit and verify a real job through the public API without an LLM key."""
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -18,8 +19,18 @@ request = {
         "frequency": "1d", "start": "2025-01-01", "end": "2025-06-30",
         "adjustment": "qfq"}]},
     "code": (root / "data" / "mcp-smoke" / "job" / "strategy.py").read_text(encoding="utf-8"),
+    "refresh_data": os.getenv("MCP_REFRESH") == "1",
 }
+if os.getenv("MCP_MULTI") == "1":
+    request["manifest"]["requirements"].append({
+        "id": "second", "market": "A股", "symbol": "sz000001", "data_type": "OHLCV",
+        "frequency": "1d", "start": "2025-01-01", "end": "2025-06-30", "adjustment": "qfq"})
 with TestClient(app) as client:
+    draft = client.post("/api/mcp/plans", json={"flow": request["flow"], "manifest": request["manifest"]})
+    draft.raise_for_status()
+    confirmed = client.post("/api/mcp/plans/" + draft.json()["id"] + "/confirm")
+    confirmed.raise_for_status()
+    request["plan_id"] = confirmed.json()["id"]
     response = client.post("/api/mcp/jobs", json=request)
     response.raise_for_status()
     job_id = response.json()["id"]
