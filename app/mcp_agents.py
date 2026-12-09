@@ -49,15 +49,22 @@ async def _write_code(flow: Flow, manifest: SemanticManifest, current_code: str)
                       "\n当前代码：" + current_code)
             code = current_code
             for attempt in range(1, 4):
-                code = clean_code(_completion([{"role": "system", "content": system},
-                                               {"role": "user", "content": prompt}], 4000)["content"])
-                (work / "strategy.py").write_text(code, encoding="utf-8")
-                checked = await call_tool(session, "check_strategy", {"path": "strategy.py"})
+                raw = _completion([{"role": "system", "content": system},
+                                   {"role": "user", "content": prompt}], 4000)["content"]
+                try:
+                    code = clean_code(raw)
+                    (work / "strategy.py").write_text(code, encoding="utf-8")
+                    checked = await call_tool(session, "check_strategy", {"path": "strategy.py"})
+                except SyntaxError as exc:
+                    code = raw
+                    checked = {"ok": False, "diagnostics": [{"message": f"第 {exc.lineno} 行：{exc.msg}"}]}
                 if checked.get("ok"):
                     break
                 prompt = ("请修复以下官方 MCP 静态检查错误，保留确认规则并输出完整代码。"
                           "\n原代码：" + code + "\n检查结果：" + json.dumps(checked, ensure_ascii=False)[:5000])
-            return {"code": code, "check": checked, "api_reference": api, "attempts": attempt}
+            return {"status": "ok" if checked.get("ok") else "failed", "code": code,
+                    "check": checked, "api_reference": api, "attempts": attempt,
+                    "error": None if checked.get("ok") else "策略连续 3 次静态检查失败；代码与诊断已保留"}
 
 
 def write_code(flow: Flow, manifest: SemanticManifest, current_code: str = ""):

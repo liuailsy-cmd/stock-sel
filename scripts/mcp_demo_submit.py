@@ -7,6 +7,7 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from app import mcp_jobs
 from app.server import app
 
 root = Path(__file__).resolve().parents[1]
@@ -25,6 +26,10 @@ if os.getenv("MCP_MULTI") == "1":
     request["manifest"]["requirements"].append({
         "id": "second", "market": "A股", "symbol": "sz000001", "data_type": "OHLCV",
         "frequency": "1d", "start": "2025-01-01", "end": "2025-06-30", "adjustment": "qfq"})
+if os.getenv("MCP_FAIL_DETAILS") == "1":
+    async def unavailable_details(*_args, **_kwargs):
+        raise RuntimeError("测试注入：运行明细服务不可用")
+    mcp_jobs.all_details = unavailable_details
 with TestClient(app) as client:
     draft = client.post("/api/mcp/plans", json={"flow": request["flow"], "manifest": request["manifest"]})
     draft.raise_for_status()
@@ -44,3 +49,5 @@ with TestClient(app) as client:
                       "rows": job.get("dataset", {}).get("rows")}, ensure_ascii=False))
     if job["status"] != "completed":
         raise SystemExit(1)
+    if os.getenv("MCP_FAIL_DETAILS") == "1" and not job.get("report_error"):
+        raise SystemExit("运行明细失败时必须保留成功回测并报告错误")

@@ -96,6 +96,7 @@ def resume(job_id):
         raise ValueError("只有失败任务可以续跑")
     job.pop("error", None)
     job.pop("error_stage", None)
+    job.pop("failed_requirement_id", None)
     job.update(status="queued", stage="等待续跑")
     _save(job)
     POOL.submit(_run, job_id)
@@ -199,7 +200,11 @@ def _combined_dataset(work, requirements, snapshots):
     """Build a deterministic multi-symbol OHLCV file from verified snapshots."""
     names = ("date", "open", "high", "low", "close", "volume", "symbol")
     rows = []
-    for requirement, snapshot in zip(requirements, snapshots):
+    by_id = {snapshot["requirement_id"]: snapshot for snapshot in snapshots}
+    if len(by_id) != len(snapshots) or set(by_id) != {item.id for item in requirements}:
+        raise ValueError("组合数据快照与需求项不一致")
+    for requirement in requirements:
+        snapshot = by_id[requirement.id]
         source = work / snapshot["file"]
         if hashlib.sha256(source.read_bytes()).hexdigest() != snapshot["sha256"]:
             raise ValueError(f"快照校验失败：{requirement.id}")
@@ -340,7 +345,16 @@ async def _execute(job):
                 continue
             job["snapshots"].remove(previous)
             _save(job)
-        await _collect(job, item, shared, work)
+        try:
+            await _collect(job, item, shared, work)
+        except Exception as exc:
+            job["failed_requirement_id"] = item.id
+            if not any(a["requirement_id"] == item.id and a["status"] == "failed" for a in job["attempts"]):
+                job["attempts"].append({"requirement_id": item.id, "interface": "需求校验",
+                                        "status": "failed", "kind": "quality", "error": str(exc)[:700],
+                                        "started_at": _now()})
+            _save(job)
+            raise
     if len(request.manifest.requirements) > 1:
         job["combined_dataset"] = _combined_dataset(work, request.manifest.requirements, job["snapshots"])
         _save(job)
@@ -378,9 +392,13 @@ async def _execute(job):
         _step(job, "读取运行明细")
         details = {}
         for section in ("trades", "equity"):
-            details[section] = await all_details(session, backtest["run_id"], section)
+            try:
+                details[section] = await all_details(session, backtest["run_id"], section)
+            except Exception as exc:
+                job.setdefault("detail_errors", {})[section] = f"{type(exc).__name__}: {exc}"[:1000]
         job["details"] = details
         _save(job)
+    _step(job, "校验固定产物")
     if hashlib.sha256((work / "strategy.py").read_bytes()).hexdigest() != code_sha:
         raise RuntimeError("研究容器修改了已确认策略代码")
     for snap in job["snapshots"]:
@@ -394,8 +412,9 @@ async def _execute(job):
     try:
         equity = [{"date": str(row.get("date") or row.get("timestamp") or row.get("datetime") or row.get("time"))[:10],
                    "value": row.get("equity") or row.get("total_equity") or row.get("value")}
-                  for row in job["details"]["equity"]["rows"]]
-        report_input = {"schema_version": 1, "equity": equity, "trades": job["details"]["trades"]["rows"],
+                  for row in job["details"].get("equity", {}).get("rows", [])]
+        report_input = {"schema_version": 1, "equity": equity,
+                        "trades": job["details"].get("trades", {}).get("rows"),
                         "currency": "CNY", "adjustment": req.adjustment}
         job["report"] = build_report(report_input, title=job["title"], run_id=job["id"], snapshots=job["snapshots"])
     except Exception as exc:

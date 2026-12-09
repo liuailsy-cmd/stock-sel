@@ -9,6 +9,7 @@ import tempfile
 import threading
 import time
 import uuid
+from contextlib import contextmanager
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -27,13 +28,18 @@ POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="research")
 LOCK = threading.Lock()
 
 
+@contextmanager
 def _connect():
     connection = sqlite3.connect(DB, timeout=30)
     connection.execute("""CREATE TABLE IF NOT EXISTS research_jobs (
         id TEXT PRIMARY KEY, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
         status TEXT NOT NULL, stage TEXT NOT NULL, details TEXT NOT NULL
     )""")
-    return connection
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 def _now():

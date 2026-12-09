@@ -5,10 +5,11 @@ import json
 import sqlite3
 import uuid
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -34,12 +35,17 @@ def recover_interrupted_jobs():
     mcp_jobs.recover_interrupted()
 
 
+@contextmanager
 def database():
     connection = sqlite3.connect(DB_PATH)
     connection.execute("""CREATE TABLE IF NOT EXISTS runs (
         id TEXT PRIMARY KEY, created_at TEXT NOT NULL, result TEXT NOT NULL
     )""")
-    return connection
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
 
 
 class BacktestRequest(BaseModel):
@@ -290,7 +296,8 @@ def create_mcp_plan(request: McpPlanRequest):
 def create_mcp_code(request: McpCodeRequest):
     try:
         mcp_plans.require_confirmed(request.plan_id, request.flow, request.manifest)
-        return mcp_agents.write_code(request.flow, request.manifest, request.current_code)
+        result = mcp_agents.write_code(request.flow, request.manifest, request.current_code)
+        return result if result["status"] == "ok" else JSONResponse(status_code=422, content=result)
     except ValueError as exc:
         raise HTTPException(409, str(exc)) from exc
     except Exception as exc:
