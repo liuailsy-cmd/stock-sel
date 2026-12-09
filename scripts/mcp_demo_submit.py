@@ -26,6 +26,9 @@ if os.getenv("MCP_MULTI") == "1":
     request["manifest"]["requirements"].append({
         "id": "second", "market": "A股", "symbol": "sz000001", "data_type": "OHLCV",
         "frequency": "1d", "start": "2025-01-01", "end": "2025-06-30", "adjustment": "qfq"})
+if os.getenv("MCP_PYTHON") == "1":
+    request["code"] = (root / "examples" / "two_stock_research.py").read_text(encoding="utf-8").replace("pufa", "daily").replace("pingan", "second")
+    request["flow"]["title"] = "双标的高级 Python API 回测"
 if os.getenv("MCP_FAIL_DETAILS") == "1":
     async def unavailable_details(*_args, **_kwargs):
         raise RuntimeError("测试注入：运行明细服务不可用")
@@ -46,7 +49,8 @@ with TestClient(app) as client:
         time.sleep(2)
     print(json.dumps({"id": job_id, "status": job["status"], "stage": job["stage"],
                       "error": job.get("error"), "report_error": job.get("report_error"),
-                      "rows": job.get("dataset", {}).get("rows")}, ensure_ascii=False))
+                      "rows": job.get("dataset", {}).get("rows"), "method": job.get("execution_method"),
+                      "artifacts": len(job.get("artifacts", []))}, ensure_ascii=False))
     if job["status"] != "completed":
         raise SystemExit(1)
     if os.getenv("MCP_FAIL_DETAILS") == "1" and not job.get("report_error"):

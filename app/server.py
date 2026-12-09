@@ -317,6 +317,14 @@ def get_mcp_job(job_id: str):
     return job
 
 
+@app.get("/api/mcp/jobs/{job_id}/artifacts/{filename}")
+def download_mcp_artifact(job_id: str, filename: str):
+    path = mcp_jobs.artifact_path(job_id, filename)
+    if path is None:
+        raise HTTPException(404, "未找到任务产物")
+    return FileResponse(path, filename=filename)
+
+
 @app.post("/api/mcp/jobs/{job_id}/resume", status_code=202)
 def resume_mcp_job(job_id: str):
     try:

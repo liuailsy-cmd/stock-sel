@@ -16,6 +16,11 @@ from app.server import app
 
 
 class McpPublicFlowTests(unittest.TestCase):
+    def test_execution_method_routes_advanced_code(self):
+        from app.mcp_contract import execution_method
+        self.assertEqual(execution_method("def run(datasets): return {}"), "隔离 Python API")
+        self.assertEqual(execution_method("from akquant import Strategy\nclass S(Strategy): pass"), "AKQuant MCP")
+
     def test_failed_strategy_check_returns_diagnostics_and_editable_code(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(mcp_plans, "BASE", Path(temp)):
             flow = {"title": "检查失败", "summary": "保留代码", "nodes": [
@@ -59,9 +64,14 @@ class McpPublicFlowTests(unittest.TestCase):
 
     def test_reopen_completed_run_and_page_entry(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(mcp_jobs, "BASE", Path(temp)):
+            output = Path(temp) / ("a" * 32) / "output"
+            output.mkdir(parents=True)
+            artifact = output / "result.json"
+            artifact.write_text('{"rows":117}', encoding="utf-8")
             job = {"id": "a" * 32, "title": "保存的回测", "created_at": "2026-12-09T00:00:00+00:00",
                    "status": "completed", "stage": "已完成", "manifest": {"schema_version": 2},
-                   "snapshots": [{"sha256": "fixed"}], "report": {"observations": ["依据权益曲线"]}}
+                   "snapshots": [{"sha256": "fixed"}], "report": {"observations": ["依据权益曲线"]},
+                   "artifacts": [{"file": artifact.name, "sha256": hashlib.sha256(artifact.read_bytes()).hexdigest()}]}
             mcp_jobs._save(job)
             with TestClient(app) as client:
                 self.assertIn("官方 MCP", client.get("/").text)
@@ -73,6 +83,7 @@ class McpPublicFlowTests(unittest.TestCase):
                 self.assertEqual(listed[0]["id"], job["id"])
                 self.assertEqual(reopened["snapshots"][0]["sha256"], "fixed")
                 self.assertEqual(reopened["report"]["observations"], ["依据权益曲线"])
+                self.assertEqual(client.get("/api/mcp/jobs/" + job["id"] + "/artifacts/result.json").json(), {"rows": 117})
 
     def test_semantic_manifest_rejects_provider_selection(self):
         from app.mcp_contract import DataRequirement

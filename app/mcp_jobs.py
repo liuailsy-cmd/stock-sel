@@ -16,9 +16,11 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 
 from app.engine import ROOT
-from app.mcp_contract import McpResearchRequest
+from app.mcp_contract import McpResearchRequest, execution_method
 from app.mcp_runtime import all_details, call_tool, mcp_server
 from app.backtest_report import build_report
+from app.agent import validate_research_code
+from app import research_jobs
 
 BASE = ROOT / "data" / "mcp-jobs"
 CACHE = ROOT / "data" / "mcp-cache"
@@ -55,6 +57,17 @@ def get(job_id):
     return json.loads(path.read_text(encoding="utf-8")) if path and path.is_file() else None
 
 
+def artifact_path(job_id, filename):
+    job = get(job_id)
+    if not job or job["status"] != "completed":
+        return None
+    item = next((item for item in job.get("artifacts", []) if item["file"] == filename), None)
+    if not item:
+        return None
+    path = BASE / job_id / "output" / filename
+    return path if path.is_file() and not path.is_symlink() and hashlib.sha256(path.read_bytes()).hexdigest() == item["sha256"] else None
+
+
 def _save(job):
     with LOCK:
         path = _file(job["id"])
@@ -81,8 +94,8 @@ def create(request: McpResearchRequest, plan=None):
            "code": request.code, "plan_id": request.plan_id,
            "assumptions": (plan or {}).get("assumptions", []), "steps": (plan or {}).get("steps", []),
            "initial_cash": request.initial_cash, "refresh_data": request.refresh_data,
-           "snapshots": [], "attempts": [], "logs": [], "report": None,
-           "execution_method": "AKQuant MCP"}
+           "snapshots": [], "attempts": [], "logs": [], "artifacts": [], "report": None,
+           "execution_method": execution_method(request.code)}
     _save(job)
     POOL.submit(_run, job_id)
     return get(job_id)
@@ -221,6 +234,52 @@ def _combined_dataset(work, requirements, snapshots):
             "rows": len(rows), "symbols": sorted({item.symbol for item in requirements})}
 
 
+def _execute_python(job, request, work, base):
+    """Run advanced, confirmed run(datasets) research in the existing offline API sandbox."""
+    _step(job, "执行隔离 Python API")
+    validate_research_code(request.code, request.flow)
+    output = base / "output"
+    output.mkdir(exist_ok=True)
+    (work / "manifest.json").write_text(request.manifest.model_dump_json(), encoding="utf-8")
+    worker_snapshots = [{"id": snap["requirement_id"], "kind": "dataframe_csv",
+                         "file": snap["file"], "shape": [snap["quality"]["rows"]]}
+                        for snap in job["snapshots"]]
+    (work / "snapshots.json").write_text(json.dumps(worker_snapshots, ensure_ascii=False), encoding="utf-8")
+    (work / "research.py").write_text(request.code, encoding="utf-8")
+    code_sha = hashlib.sha256((work / "research.py").read_bytes()).hexdigest()
+    result = research_jobs._container(None, job["versions"]["research_image_id"], work, output, "none", 300)
+    if hashlib.sha256((work / "research.py").read_bytes()).hexdigest() != code_sha:
+        raise RuntimeError("研究代码版本发生改变")
+    for snap in job["snapshots"]:
+        if hashlib.sha256((work / snap["file"]).read_bytes()).hexdigest() != snap["sha256"]:
+            raise RuntimeError("固定数据快照发生改变")
+    artifacts = []
+    for item in result["artifacts"]:
+        path = output / item["file"]
+        if path.is_symlink() or not path.is_file():
+            raise RuntimeError("研究产物缺失：" + item["file"])
+        artifacts.append({**item, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+    job["artifacts"] = artifacts
+    job["worker_versions"] = result["versions"]
+    job["dataset"] = {"rows": sum(snap["quality"]["rows"] for snap in job["snapshots"]),
+                      "symbols": [item.symbol for item in request.manifest.requirements]}
+    report_input = result.get("report_input")
+    if report_input is not None:
+        job["backtest"] = {"status": "ok", "method": "隔离 Python API"}
+        job["details"] = {"equity": {"rows": report_input.get("equity", [])},
+                          "trades": {"rows": report_input.get("trades", [])}}
+        _step(job, "生成报告")
+        try:
+            job["report"] = build_report(report_input, title=job["title"], run_id=job["id"],
+                                         snapshots=job["snapshots"])
+        except Exception as exc:
+            job["report_error"] = f"{type(exc).__name__}: {exc}"[:1000]
+    elif result.get("report_input_error"):
+        job["report_error"] = result["report_input_error"]
+    job.update(status="completed", stage="已完成")
+    _save(job)
+
+
 async def _collect(job, requirement, shared, work):
     cached = _from_cache(job, requirement, work)
     if cached:
@@ -332,7 +391,8 @@ async def _execute(job):
     if not job.get("versions"):
         _step(job, "检查 MCP 镜像")
         job["versions"] = {"aktools_image_id": _image_id(TOOLS_IMAGE),
-                           "akquant_image_id": _image_id(QUANT_IMAGE),
+                           "akquant_image_id": _image_id(QUANT_IMAGE) if job["execution_method"] == "AKQuant MCP" else None,
+                           "research_image_id": _image_id(research_jobs.RESEARCH) if job["execution_method"] == "隔离 Python API" else None,
                            "aktools": "0.1.13", "akshare": "1.20.76",
                            "akquant": "0.4.18", "mcp_sdk": "2.3.0"}
         _save(job)
@@ -355,9 +415,12 @@ async def _execute(job):
                                         "started_at": _now()})
             _save(job)
             raise
-    if len(request.manifest.requirements) > 1:
+    if len(request.manifest.requirements) > 1 and job["execution_method"] == "AKQuant MCP":
         job["combined_dataset"] = _combined_dataset(work, request.manifest.requirements, job["snapshots"])
         _save(job)
+    if job["execution_method"] == "隔离 Python API":
+        _execute_python(job, request, work, base)
+        return
     (work / "strategy.py").write_text(request.code, encoding="utf-8")
     code_sha = hashlib.sha256((work / "strategy.py").read_bytes()).hexdigest()
     job["code_sha256"] = code_sha

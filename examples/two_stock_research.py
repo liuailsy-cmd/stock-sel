@@ -34,7 +34,19 @@ def run(datasets):
     result = aq.run_backtest(strategy=TwoStockTrend, data=data,
                              initial_cash=100_000, broker_profile="cn_stock_standard",
                              fill_policy=NextOpen())
+    report_equity = [{"date": str(day)[:10], "value": float(value)}
+                     for day, value in result.equity_curve_daily.items()]
+    report_trades = [{"symbol": str(row["symbol"]), "entry_time": str(row["entry_time"]),
+                      "exit_time": str(row["exit_time"]), "quantity": float(row["quantity"]),
+                      "side": str(row["side"]), "net_pnl": float(row["net_pnl"])}
+                     for _, row in result.trades_df.iterrows() if pd.notna(row["net_pnl"])]
     return {"metrics": result.metrics_df, "equity": result.equity_curve_daily,
             "trades": result.trades_df,
             "coverage": [{"source": source, "rows": len(datasets[source])}
-                         for source in ("pufa", "pingan")]}
+                         for source in ("pufa", "pingan")],
+            "__backtest_report__": {"schema_version": 1, "strategy": "两标的趋势策略",
+                                    "currency": "CNY", "adjustment": "qfq",
+                                    "execution": {"initial_cash": 100_000,
+                                                  "broker_profile": "cn_stock_standard",
+                                                  "fill_policy": "NextOpen"},
+                                    "equity": report_equity, "trades": report_trades}}

@@ -22,6 +22,8 @@ def main():
         path = JOB / item["file"]
         if item["kind"] == "dataframe":
             datasets[item["id"]] = pd.read_parquet(path)
+        elif item["kind"] == "dataframe_csv":
+            datasets[item["id"]] = pd.read_csv(path)
         elif item["kind"] == "dataframe_json":
             datasets[item["id"]] = pd.read_json(path, orient="table")
         else:
@@ -56,7 +58,7 @@ def main():
         if isinstance(value, pd.DataFrame) and "trade" in name.lower() and "symbol" in value.columns and not value.empty:
             if {str(symbol).upper() for symbol in value["symbol"]} == {"BENCHMARK"}:
                 if any(source["function"].startswith("stock_zh_a_") and source["kwargs"].get("symbol")
-                       for source in manifest["sources"]):
+                       for source in manifest.get("sources", [])) or manifest.get("schema_version") == 2:
                     raise ValueError("交易标的显示 BENCHMARK；请在传给 AKQuant 的行情表中设置真实 symbol 列")
         if isinstance(value, pd.DataFrame):
             path = OUT / (stem + ".csv")
