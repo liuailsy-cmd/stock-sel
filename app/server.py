@@ -16,7 +16,10 @@ from app.engine import ROOT
 from app.agent import DEFAULT_MODEL, chat, clean_code, configured, propose_flow, propose_manifest, stream_code, stream_research_code, validate_research_code
 from app.flow import Flow
 from app.research_contract import DataManifest, ResearchRequest
-from app import research_jobs
+from app import research_jobs, mcp_jobs
+from app.mcp_contract import McpResearchRequest
+from app.mcp_contract import SemanticManifest
+from app import mcp_agents
 from app.sandbox import DockerUnavailable, ensure_runner_ready, run_isolated
 
 DB_PATH = ROOT / "data" / "platform.sqlite3"
@@ -28,6 +31,7 @@ app.mount("/assets", StaticFiles(directory=WEB), name="assets")
 @app.on_event("startup")
 def recover_interrupted_jobs():
     research_jobs.mark_interrupted()
+    mcp_jobs.recover_interrupted()
 
 
 def database():
@@ -63,9 +67,29 @@ class FlowRequest(BaseModel):
     current_flow: Flow | None = None
 
 
+class McpPlanRequest(BaseModel):
+    intent: str = Field(min_length=1, max_length=4000)
+
+
+class McpCodeRequest(BaseModel):
+    flow: Flow
+    manifest: SemanticManifest
+    current_code: str = Field(default="", max_length=60000)
+
+
 @app.get("/")
 def home():
+    return FileResponse(WEB / "mcp.html")
+
+
+@app.get("/legacy")
+def legacy_workspace():
     return FileResponse(WEB / "index.html")
+
+
+@app.get("/mcp")
+def mcp_workspace():
+    return FileResponse(WEB / "mcp.html")
 
 
 @app.get("/api/bootstrap")
@@ -74,6 +98,7 @@ def bootstrap():
         rows = db.execute("SELECT id, created_at FROM runs ORDER BY created_at DESC LIMIT 20").fetchall()
     return {"runs": [{"id": row[0], "created_at": row[1]} for row in rows],
             "research_jobs": research_jobs.recent(),
+            "mcp_jobs": mcp_jobs.recent(),
             "data": {"symbol": "sh600000", "name": "浦发银行", "first": "2024-01-02", "last": "2026-12-07"},
             "agent_available": configured(),
             "agent_provider": "SiliconFlow",
@@ -205,6 +230,59 @@ def create_research_job(request: ResearchRequest):
 @app.get("/api/research/jobs")
 def list_research_jobs():
     return research_jobs.recent()
+
+
+@app.get("/api/mcp-pilot")
+def get_mcp_pilot():
+    path = ROOT / "data" / "mcp-smoke" / "result.json"
+    if not path.is_file():
+        raise HTTPException(404, "尚未运行双 MCP 示例任务")
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@app.post("/api/mcp/jobs", status_code=202)
+def create_mcp_job(request: McpResearchRequest):
+    return mcp_jobs.create(request)
+
+
+@app.post("/api/mcp/plan")
+def create_mcp_plan(request: McpPlanRequest):
+    try:
+        return mcp_agents.plan(request.intent)
+    except Exception as exc:
+        raise HTTPException(502, f"规划失败：{type(exc).__name__}: {exc}") from exc
+
+
+@app.post("/api/mcp/code")
+def create_mcp_code(request: McpCodeRequest):
+    try:
+        return mcp_agents.write_code(request.flow, request.manifest, request.current_code)
+    except Exception as exc:
+        raise HTTPException(502, f"代码生成或检查失败：{type(exc).__name__}: {exc}") from exc
+
+
+@app.get("/api/mcp/jobs")
+def list_mcp_jobs():
+    return mcp_jobs.recent()
+
+
+@app.get("/api/mcp/jobs/{job_id}")
+def get_mcp_job(job_id: str):
+    job = mcp_jobs.get(job_id)
+    if job is None:
+        raise HTTPException(404, "未找到 MCP 任务")
+    return job
+
+
+@app.post("/api/mcp/jobs/{job_id}/resume", status_code=202)
+def resume_mcp_job(job_id: str):
+    try:
+        job = mcp_jobs.resume(job_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    if job is None:
+        raise HTTPException(404, "未找到 MCP 任务")
+    return job
 
 
 @app.get("/api/research/jobs/{job_id}")

@@ -11,9 +11,11 @@
     <aside class="rail">
       <div class="brand"><span class="brand-mark">∿</span><div><strong>策略实验室</strong><small>AKShare × AKQuant</small></div></div>
       <button class="rail-new" id="newStrategy">＋ 新建策略</button>
+      <a class="rail-item" href="/mcp">◈ &nbsp; 官方 MCP 工作区</a>
       <div class="rail-label">工作区</div>
       <button class="rail-item active">◈ &nbsp; 自由策略实验</button>
       <div class="rail-label">最近任务</div>
+      <button class="rail-item" id="openMcpPilot">◈ &nbsp; 双 MCP 示例任务</button>
       <div id="runList" class="run-list"><span class="muted">暂无回测记录</span></div>
       <div class="rail-footer"><div class="avatar">访</div><div><strong>本地体验</strong><small>单用户原型</small></div></div>
     </aside>
@@ -36,6 +38,7 @@
       </div>
       <section id="results" class="results hidden"><div class="results-head"><div><span class="eyebrow">历史回放 · 浦发银行</span><h2>策略表现 <span id="resultDates"></span></h2></div><span class="pill">AKQuant 回测</span></div><div class="warning" id="warning"></div><div class="metrics"><div><small>总收益</small><strong id="totalReturn">—</strong></div><div><small>最大回撤</small><strong id="drawdown">—</strong></div><div><small>夏普比率</small><strong id="sharpe">—</strong></div><div><small>完成交易</small><strong id="tradeCount">—</strong></div></div><div class="chart-card"><div class="chart-head"><div><h3>逐日资金曲线</h3><small id="playDate">—</small></div><div class="play-controls"><button id="stepBack" title="上一步">‹</button><button id="playPause" title="播放或暂停">▶</button><button id="stepForward" title="下一步">›</button><select id="speed" aria-label="播放速度"><option value="250">1×</option><option value="100">2×</option><option value="40">5×</option></select></div></div><svg id="equityChart" viewBox="0 0 900 220" preserveAspectRatio="none" aria-label="资金曲线"></svg><input id="timeline" type="range" min="0" max="1" value="1"><div class="chart-foot"><span id="startLabel"></span><span id="currentEquity"></span><span id="endLabel"></span></div></div><div class="chart-card"><div class="chart-head"><div><h3>价格与成交</h3><small>收盘价 · ▲买入 ▼卖出</small></div></div><svg id="priceChart" viewBox="0 0 900 220" preserveAspectRatio="none" aria-label="价格与买卖点"></svg></div><div class="trade-card"><h3>交易解释</h3><p id="tradeExplain">选择回放日期，查看已发生的交易。</p><div id="tradeList"></div></div></section>
       <section id="researchResults" class="results hidden"><div class="results-head"><div><span class="eyebrow">研究任务</span><h2 id="researchTitle">任务结果</h2></div><span id="researchStatus" class="pill">等待</span></div><p id="researchMeta" class="small-note"></p><div id="researchArtifacts" class="artifact-grid"></div></section>
+      <section id="mcpPilot" class="results hidden"><div class="results-head"><div><span class="eyebrow">官方 MCP · 隔离试运行</span><h2 id="mcpPilotTitle">双 MCP 示例任务</h2></div><span class="pill">示例</span></div><p id="mcpPilotSource"></p><div id="mcpPilotMetrics" class="metrics"></div><div class="chart-card"><h3>成交明细</h3><div id="mcpPilotTrades"></div></div><details><summary>快照与执行依据</summary><pre id="mcpPilotEvidence"></pre></details></section>
       <section id="backtestReport" class="results report hidden" aria-label="回测报告">
         <div class="results-head"><div><span class="eyebrow">回测报告</span><h2 id="reportTitle"></h2><p id="reportMeta" class="small-note"></p></div><button id="reportArtifacts" class="secondary">查看原始产物</button></div>
         <div class="warning" id="reportLimitations"></div>

@@ -1,6 +1,10 @@
 .venv/
+.venv-mcp/
 __pycache__/
 *.pyc
 data/platform.sqlite3
 data/research-jobs/
+data/mcp-smoke/
+data/mcp-jobs/
+data/mcp-cache/
 backtest_report.html

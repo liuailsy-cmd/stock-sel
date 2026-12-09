@@ -8,9 +8,14 @@
 4. 用户点击运行后创建后台任务；状态、主要日志、数据快照和产物可重新打开。旧单股回测及逐日回放保留为历史兼容入口。
 5. 成功完成的回测运行自动生成固定的回测报告，汇总收益、风险、交易质量、图表、策略总结和下一步验证建议；一般分析与优化任务继续展示原有任务产物。报告设计详见 [回测报告设计稿](backtest-report-design.md)。
 
+## 目标架构
+
+下一阶段采用[官方 MCP 驱动的 Agent 架构](official-mcp-agent-architecture.md)：任务规划 Agent 产出规则与语义数据清单；数据获取环节通过 AKTools MCP 查接口、采集并固定快照；策略编写 Agent 与回测 Agent 通过 AKQuant MCP 查 API、检查代码、准备数据、运行回测并读取结果；报告 Agent 基于已保存证据生成解释。当前实现尚未接入两个 MCP，下面“当前验证”仅说明现有原型。
+
 ## 数据与执行
 
 - 数据清单声明公开 AKShare 函数、参数、标的、频率、调整口径和字段。当前版本逐个核对函数签名，并在隔离容器试采集；实际快照记录原始列名、形状、采集时间、来源函数、参数、依赖版本和 SHA-256。
+- 下一阶段由[数据获取引擎](data-acquisition-engine-design.md)根据语义数据清单选源，使用 AKTools MCP 的接口目录、取数和错误元数据，处理合格缓存、等价来源切换和任务续跑；现有“Agent 指定 AKShare 函数”的实现尚未迁移。
 - 联网采集与无网络 AKQuant 研究执行分开；研究代码只读取已固定的数据快照。单次任务有 CPU、内存、进程、时长和单源文件大小限制，使用非特权容器且不挂载宿主密钥。
 - 通用研究入口是 `run(datasets)`，返回具名 DataFrame、Series 或 JSON 产物。页面按表、数值曲线或 JSON 内容展示，完整产物可下载。数据列映射由代码明确完成，不强制固定行情模板。
 - A 股日线回测按具体规则核对 NextOpen、费用与 T+1；无法从数据确认的停牌、涨跌停和排队撮合不作已模拟声明。其它频率或市场由用户需求和 AKQuant 实际接口确定。
@@ -27,4 +32,4 @@
 - 联网采集容器当前仅限制入口函数与参数，Docker bridge 仍可访问本地网络；上线前应部署仅允许公网目标的代理或等效出站策略。
 - 对超大、特殊结构或需要本地文件/凭据的 AKShare 接口，以及 AKQuant 的全部扩展能力，需按接口验证参数、序列化和产物格式；不能把当前通用入口视为已经覆盖每一个接口。
 
-架构决定见 [ADR 0001](adr/0001-strategy-source-of-truth.md)、[ADR 0002](adr/0002-data-acquisition-and-execution-boundary.md) 和 [ADR 0003](adr/0003-general-research-task.md)。
+架构决定见 [ADR 0001](adr/0001-strategy-source-of-truth.md)、[ADR 0002](adr/0002-data-acquisition-and-execution-boundary.md)、[ADR 0003](adr/0003-general-research-task.md)、[ADR 0004](adr/0004-semantic-data-requirements.md) 和 [ADR 0005](adr/0005-official-mcp-tool-boundary.md)。

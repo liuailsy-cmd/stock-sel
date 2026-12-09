@@ -3,3 +3,4 @@ akquant==0.4.18
 fastapi==0.165.2
 uvicorn==0.56.0
 keyring==25.7.0
+mcp==2.3.0

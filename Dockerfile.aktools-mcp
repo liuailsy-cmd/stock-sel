@@ -1,0 +1,5 @@
+FROM python:3.15-slim
+RUN pip install --no-cache-dir aktools==0.1.13 akshare==1.20.76
+ENV AKTOOLS_DATA_DIR=/shared
+USER 65534:65534
+CMD ["aktools-mcp"]
